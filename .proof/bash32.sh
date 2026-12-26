@@ -1,13 +1,14 @@
 #!/bin/bash
-# Proof only, never part of the pull request. Checks the four scripts with the bash that macOS ships (3.2).
+# Proof only, never part of the pull request. Checks the four scripts with bash 3.2, the version macOS ships as /bin/bash
+# (B names the bash to use, M a folder with the four scripts from main).
 # Runs nothing that changes the machine: syntax checks, --help and wrong arguments, and cuts of the fixed scripts.
-B=/bin/bash
-M="$RUNNER_TEMP/main"; mkdir -p "$M"
+B=${B:-/bin/bash}
+M=${M:-"$RUNNER_TEMP/main"}; mkdir -p "$M"
 S="create-kubestellar-demo-env.sh check_pre_req.sh create-kind-cluster-with-SSL-passthrough.sh setup-wsl-fedora.sh"
 $B --version | head -1
 fail=0
 for f in $S; do
-  curl -sSfL -o "$M/$f" "https://raw.githubusercontent.com/kubestellar/kubestellar/$MAIN_SHA/scripts/$f"
+  [ -s "$M/$f" ] || curl -sSfL -o "$M/$f" "https://raw.githubusercontent.com/kubestellar/kubestellar/$MAIN_SHA/scripts/$f"
   $B -n "$M/$f" && echo "syntax ok, main: $f" || fail=1
   $B -n "scripts/$f" && echo "syntax ok, fix:  $f" || fail=1
 done
