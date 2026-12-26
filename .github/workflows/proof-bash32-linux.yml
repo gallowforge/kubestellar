@@ -1,0 +1,31 @@
+name: proof, bash 3.2 in a container
+# Temporary, on the fork only. Not part of the pull request.
+on:
+  push:
+    branches: [proof-scripts-bash32-linux]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MAIN_SHA: 4e431e9e243fae997ac7428ad2f52c14addba85a
+
+jobs:
+  bash32:
+    name: the four scripts with bash 3.2 (Docker image bash:3.2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: 'false'
+      - name: The four scripts from main
+        run: |
+          mkdir main
+          for f in create-kubestellar-demo-env.sh check_pre_req.sh create-kind-cluster-with-SSL-passthrough.sh setup-wsl-fedora.sh; do
+            curl -sSfL -o "main/$f" "https://raw.githubusercontent.com/kubestellar/kubestellar/$MAIN_SHA/scripts/$f"
+          done
+          sha256sum main/* scripts/create-kubestellar-demo-env.sh scripts/check_pre_req.sh scripts/create-kind-cluster-with-SSL-passthrough.sh scripts/setup-wsl-fedora.sh
+      - name: Run the checks with bash 3.2
+        run: docker run --rm -v "$PWD":/w -w /w -e B=/usr/local/bin/bash -e M=/w/main bash:3.2 /usr/local/bin/bash .proof/bash32.sh
