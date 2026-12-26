@@ -1,0 +1,126 @@
+name: proof, incomplete download
+# Temporary, on the fork only. Not part of the pull request.
+on:
+  push:
+    branches: [proof-scripts-incomplete-download]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MAIN_SHA: 4e431e9e243fae997ac7428ad2f52c14addba85a
+
+jobs:
+  demo:
+    name: demo env, ${{ matrix.platform }}, ${{ matrix.way }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [kind, k3d]
+        way: [project-test, docs-way]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: 'false'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.26.12
+          cache: true
+      - name: Increase inotify limits to support three kind clusters
+        run: |
+          echo fs.inotify.max_user_watches=524288 | sudo tee -a /etc/sysctl.d/99-k8s-kind.conf
+          echo fs.inotify.max_user_instances=512 | sudo tee -a /etc/sysctl.d/99-k8s-kind.conf
+          sudo sysctl --system
+      - name: Install dependencies (as test-demo-env-creation-script.yml does)
+        run: |
+          bash <(curl -sSL https://raw.githubusercontent.com/open-cluster-management-io/clusteradm/refs/tags/v1.0.0/install.sh) 1.0.0
+          wget -nv https://github.com/kubestellar/kubeflex/releases/download/v0.9.8/kubeflex_0.9.8_linux_amd64.tar.gz
+          tar -xvf kubeflex_0.9.8_linux_amd64.tar.gz bin/kflex
+          mv bin/kflex /usr/local/bin
+          rm -fr bin kubeflex_0.9.8_linux_amd64.tar.gz
+          if [ "${{ matrix.platform }}" = k3d ]; then bash <(curl -sSL https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh); fi
+      - name: Versions
+        run: bash --version | head -1; kind version; kubectl version --client; helm version; docker --version; clusteradm version 2>/dev/null | head -1; kflex version | head -2
+      - name: Run the project's test unchanged (the demo script as a file, helpers from the release tag)
+        if: matrix.way == 'project-test'
+        run: test/e2e/ci/test-demo-env.sh ${{ matrix.platform }}
+      - name: Run the project's test with the demo script fed as the docs feed it, helpers from this checkout
+        if: matrix.way == 'docs-way'
+        run: |
+          sed 's|if ! "${scripts_dir}/create-kubestellar-demo-env.sh" --platform $platform; then|if ! bash <(cat "${scripts_dir}/create-kubestellar-demo-env.sh") --platform $platform; then|' test/e2e/ci/test-demo-env.sh > test/e2e/ci/test-demo-env-docs-way.sh
+          grep -n 'bash <(cat' test/e2e/ci/test-demo-env-docs-way.sh
+          chmod +x test/e2e/ci/test-demo-env-docs-way.sh
+          export SHIM_LOG="$RUNNER_TEMP/shim.log"; : > "$SHIM_LOG"
+          mkdir "$RUNNER_TEMP/shim"; cp .proof/curl "$RUNNER_TEMP/shim/curl"
+          export PATH="$RUNNER_TEMP/shim:$PATH"
+          test/e2e/ci/test-demo-env-docs-way.sh ${{ matrix.platform }}
+          echo "--- helpers served from the checkout:"; cat "$SHIM_LOG"
+          if [ "${{ matrix.platform }}" = kind ]; then test "$(wc -l < "$SHIM_LOG")" = 2; else test "$(wc -l < "$SHIM_LOG")" = 1; fi
+      - name: Clusters and contexts at the end
+        if: always()
+        run: |
+          kind get clusters || true
+          if [ "${{ matrix.platform }}" = k3d ]; then k3d cluster list || true; fi
+          kubectl config get-contexts || true
+
+  cut:
+    name: a cut download on a real runner, main against the fix
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: 'false'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.26.12
+          cache: true
+      - name: Increase inotify limits to support three kind clusters
+        run: |
+          echo fs.inotify.max_user_watches=524288 | sudo tee -a /etc/sysctl.d/99-k8s-kind.conf
+          echo fs.inotify.max_user_instances=512 | sudo tee -a /etc/sysctl.d/99-k8s-kind.conf
+          sudo sysctl --system
+      - name: Install dependencies (as test-demo-env-creation-script.yml does)
+        run: |
+          bash <(curl -sSL https://raw.githubusercontent.com/open-cluster-management-io/clusteradm/refs/tags/v1.0.0/install.sh) 1.0.0
+          wget -nv https://github.com/kubestellar/kubeflex/releases/download/v0.9.8/kubeflex_0.9.8_linux_amd64.tar.gz
+          tar -xvf kubeflex_0.9.8_linux_amd64.tar.gz bin/kflex
+          mv bin/kflex /usr/local/bin
+          rm -fr bin kubeflex_0.9.8_linux_amd64.tar.gz
+      - name: The script on main
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/main.sh" "https://raw.githubusercontent.com/kubestellar/kubestellar/$MAIN_SHA/scripts/create-kubestellar-demo-env.sh"
+          wc -c "$RUNNER_TEMP/main.sh" scripts/create-kubestellar-demo-env.sh
+          sha256sum "$RUNNER_TEMP/main.sh" scripts/create-kubestellar-demo-env.sh
+      - name: Harmless reproduction, first 48 lines of main (runs no command that changes anything)
+        run: |
+          set +e
+          bash <(head -n 48 "$RUNNER_TEMP/main.sh") --platform kind; echo "exit $?"
+      - name: The same place in the fix (55 lines)
+        run: |
+          set +e
+          bash <(head -n 55 scripts/create-kubestellar-demo-env.sh) --platform kind; echo "exit $?"
+      - name: Three clusters standing in for an earlier demo environment
+        run: |
+          for c in kubeflex cluster1 cluster2; do kind create cluster --name $c; done
+          kind get clusters
+          docker ps --format '{{.Names}} {{.CreatedAt}}'
+      - name: The fix, cut after 179 lines (the same place as line 172 on main)
+        run: |
+          set +e
+          bash <(head -n 179 scripts/create-kubestellar-demo-env.sh) --platform kind; rc=$?
+          echo "exit $rc"
+          echo "--- clusters now:"; kind get clusters
+          docker ps --format '{{.Names}} {{.CreatedAt}}'
+          test "$rc" = 2 && test "$(kind get clusters | sort | tr '\n' ' ')" = "cluster1 cluster2 kubeflex "
+      - name: main, cut after 172 lines
+        run: |
+          set +e
+          bash <(head -n 172 "$RUNNER_TEMP/main.sh") --platform kind; rc=$?
+          echo "exit $rc"
+          echo "--- clusters now:"; kind get clusters
+          docker ps --format '{{.Names}} {{.CreatedAt}}'
+          test "$rc" = 0 && test "$(kind get clusters | sort | tr '\n' ' ')" = "cluster1 cluster2 "

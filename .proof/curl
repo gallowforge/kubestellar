@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Proof only, never part of the pull request. The demo script fetches its two helper scripts from the release tag.
+# This stand-in hands out the copies from this checkout instead, so that the changed helpers are the ones that run,
+# piped into `bash -s` exactly as the demo script pipes them. Every other request goes to the real curl.
+for a in "$@"; do
+  case "$a" in
+    https://raw.githubusercontent.com/kubestellar/kubestellar/v*/scripts/check_pre_req.sh|https://raw.githubusercontent.com/kubestellar/kubestellar/v*/scripts/create-kind-cluster-with-SSL-passthrough.sh)
+      echo "served ${a##*/} from the checkout instead of $a" >> "$SHIM_LOG"
+      exec cat "$GITHUB_WORKSPACE/scripts/${a##*/}";;
+  esac
+done
+exec /usr/bin/curl "$@"
